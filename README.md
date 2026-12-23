@@ -1,4 +1,4 @@
-# LF-NMR Rock Core Analyzer v0.6
+# LF-NMR Rock Core Heat Map Illustrator v0.6
 
 Windows 10/11 research prototype for GeoSpec 2 MHz **separate 1D T1 and T2** measurements.
 
