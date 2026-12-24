@@ -1,0 +1,26 @@
+name: Desktop verification
+on:
+  push:
+    branches: [desktop-v0.7-upgrade]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-desktop.txt pytest ruff pyinstaller
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: python -m pytest -q
+      - run: python -m PyInstaller --noconfirm --windowed --onedir --name LF-NMR --collect-all odf app.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LF-NMR-Windows-x64
+          path: dist/LF-NMR/
+          if-no-files-found: error

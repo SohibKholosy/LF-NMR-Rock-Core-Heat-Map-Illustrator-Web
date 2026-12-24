@@ -1,9 +1,9 @@
-# LF-NMR Rock Core Heat Map Illustrator v0.6
+# LF-NMR Rock Core Analyzer v0.7
 
 Windows 10/11 research prototype for GeoSpec 2 MHz **separate 1D T1 and T2** measurements.
 
 ## Start
-Install Python 3.14, then double-click `Install_Once.bat` and `Start_LF_NMR.bat`. Or from CMD run `py -3.14 -m pip install -r requirements.txt` followed by `py -3.14 app.py`.
+Install 64-bit Python 3.12 with the Windows launcher. Double-click `Install_Once.bat` once and then `Start_LF_NMR.bat`. The scripts use a local virtual environment and `requirements-desktop.txt`.
 
 ## Main workflow
 1. Import **T1 porosity** and **T2 porosity** files. They must be processed GeoSpec 1D spectra with relaxation time (ms), incremental porosity fraction, cumulative porosity fraction.
@@ -37,3 +37,25 @@ Numerical tests are provided. The GUI is a research prototype and should be test
 
 ## Independent 1D fits
 After importing each signal file, click **Fit T1 signal (1D-ILT)** or **Fit T2 signal (1D-ILT)**. This exploratory regularized nonnegative inversion uses an ideal inversion-recovery model for T1 and an exponential CPMG model for T2, zero baseline, and heuristic sign reversal when needed. It is not calibrated phase correction. Fit curves and distributions are included in the numeric CSV export. Verify the true acquisition sequence and processing assumptions before scientific interpretation.
+
+## Desktop v0.7 analysis
+
+- Equal rank intersects cumulative probability intervals of the two sorted spectra. The independent alternative uses their normalized outer product. The additional mixture averages the two grids with equal weights as a sensitivity example. All preserve each normalized 1D marginal. Older versions blurred equal rank before integration, so results can differ.
+- The color field uses interpolation between log-time coordinates and optional Gaussian smoothing in bin units. White contours are display guides. The cyan outline follows the raw superlevel set at the chosen percentage of maximum unsmoothed bin mass. Its edges are halfway between centers in log space, clipped at the chart limits. The percentage sums whole bins including ties and disconnected components. It measures modeled mass, independent of area or pixel brightness. Raw bin masses depend on input binning.
+- Scientific views compare incremental and cumulative fractions on each original time axis. Statistics use incremental weights and population standard deviation. Median is the first bin reaching half mass and mode the first maximum. Markers show interior local maxima with prominence at least 5% of the largest increment. These exploratory peaks do not establish distinct pore populations.
+- File → Save session embeds spectra, signals, metadata, source hashes, model choice, regions and display controls in plain JSON. Open session recomputes the model, region shares and requested fits from the saved inputs. Use separate export directories per analysis to avoid mixing results. The View menu restores hidden panels.
+- Rotate the 3D view by dragging or entering angles. Its PNG uses a separate 2700 × 2100 canvas. The display surface samples up to 100 points per axis and export up to 300.
+
+## Windows packaging and verification
+
+The desktop workflow runs Ruff and pytest on Windows and builds an unsigned PyInstaller folder. Extract the entire LF-NMR-Windows-x64 artifact and run LF-NMR.exe beside its bundled dependencies. To build locally after installation, run in CMD
+
+```
+.venv\Scripts\python -m pip install pytest ruff pyinstaller
+.venv\Scripts\python -m ruff check .
+.venv\Scripts\python -m ruff format --check .
+.venv\Scripts\python -m pytest -q
+.venv\Scripts\python -m PyInstaller --noconfirm --windowed --onedir --name LF-NMR --collect-all odf app.py
+```
+
+Local validation uses synthetic data and Qt offscreen on Linux. Windows launchers, executable startup, display scaling, native dialogs and manual mouse interactions still need verification. Before operational use, repeat imports with representative instrument exports on a clean Windows machine, compare known ROI totals, drag and rotate, reopen a session, and inspect both PNGs and CSVs. No experimental calibration is supplied.
