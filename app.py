@@ -25,10 +25,12 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPushButton,
     QScrollArea,
     QTextEdit,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -45,6 +47,17 @@ from analysis import (
     signal_data,
     spectrum,
     summary,
+)
+from core_study import (
+    DOI,
+    KINDS,
+    REFERENCE,
+    TARGETS,
+    calibrate,
+    descriptor,
+    from_signals,
+    read_study,
+    study_row,
 )
 
 METHODS = ["rank", "independent", "mixture"]
@@ -99,13 +112,14 @@ class MainWindow(QMainWindow):
         main.addWidget(self.canvas, 1)
         self.helptext = QTextEdit()
         self.helptext.setReadOnly(True)
-        self.helptext.setMaximumHeight(95)
+        self.helptext.setMinimumHeight(105)
         self.helptext.setPlainText(
             "Hover or click a control for an explanation. Drag on the map after enabling Select region."
         )
-        main.addWidget(self.helptext)
+
         self.setup_controls()
         self.setup_docks()
+        self.setup_help()
         self.canvas.mpl_connect("button_press_event", self.chart_click)
         self.draw_welcome()
 
@@ -130,9 +144,337 @@ class MainWindow(QMainWindow):
     def eventFilter(self, obj, event):
         if event.type() in (QEvent.Enter, QEvent.MouseButtonPress, QEvent.FocusIn):
             key = obj.property("help_key")
-            if key:
+            if obj.property("guide"):
+                self.helptext.setPlainText(obj.property("guide"))
+            elif key:
                 self.helptext.setPlainText(HELP[key])
         return super().eventFilter(obj, event)
+
+    def study_controls(self):
+        g = self.group("Core comparison • 1D")
+        self.source_mode = QComboBox()
+        self.source_mode.addItems(
+            ["GeoSpec distributions", "Raw IR / CPMG fits", "Saturated minus dry"]
+        )
+        g.addWidget(self.source_mode)
+        self.state = QComboBox()
+        self.state.addItems(
+            ["Unspecified", "Water saturated", "Dry", "Other controlled state"]
+        )
+        g.addWidget(self.state)
+        for label, save in [("Plot log means", False), ("Add core to study CSV", True)]:
+            b = QPushButton(label)
+            b.clicked.connect(lambda checked=False, s=save: self.core_view(s))
+            g.addWidget(b)
+        self.target = QComboBox()
+        self.target.addItems(list(TARGETS))
+        g.addWidget(self.target)
+        b = QPushButton("Test local calibration")
+        b.clicked.connect(self.compare_lab)
+        g.addWidget(b)
+        link = QLabel(f'1D method • <a href="{DOI}">Fajt et al. (2024)</a>')
+        link.setOpenExternalLinks(True)
+        link.setWordWrap(True)
+        self.hint(link, REFERENCE)
+        g.addWidget(link)
+
+    def core_view(self, save=False):
+        try:
+            mode = self.source_mode.currentIndex()
+            state = self.state.currentText()
+            name = self.fields["Sample ID"].text().strip()
+            if save and (not name or state == "Unspecified"):
+                raise ValueError("Set Sample ID and sample state before adding a core.")
+            source = self.source_mode.currentText()
+            suffix = "signal" if mode else "porosity"
+            hashes = [
+                self.sources[k + "_" + suffix]["sha256"]
+                for k in KINDS
+                if k + "_" + suffix in self.sources
+            ]
+            dry = None
+            if mode == 2:
+                if state != "Water saturated" or not name:
+                    raise ValueError(
+                        "Load saturated signals, set Sample ID and choose Water saturated."
+                    )
+                path, _ = QFileDialog.getOpenFileName(
+                    self, "Matched dry session", "", "JSON (*.json)"
+                )
+                if not path:
+                    return
+                d = json.loads(Path(path).read_text(encoding="utf8"))
+                if d.get("state") != "Dry" or d["sample"]["Sample ID"].strip() != name:
+                    raise ValueError(
+                        "Dry session must have the same Sample ID and Dry state"
+                    )
+                if (
+                    QMessageBox.question(
+                        self,
+                        "Confirm matched signals",
+                        "Same core, timing, gain, phase, averaging scale and IR/CPMG sequences?",
+                    )
+                    != QMessageBox.Yes
+                ):
+                    return
+                dry = d["signals"]
+                hashes.append(sha256(path))
+                state = "Differential"
+            if not all(k in (self.signals if mode else self.spectra) for k in KINDS):
+                raise ValueError("Import both T1 and T2 files for the chosen source.")
+            spectra, diag = (
+                from_signals(self.signals, dry) if mode else (self.spectra, {})
+            )
+            row = study_row(name, state, source, spectra, diag, "|".join(hashes))
+            self.disable_selector()
+            self.map_ax = None
+            self.reset_chart()
+            axes = self.fig.subplots(2, 1, sharex=True)
+            for ax, k, color in zip(axes, KINDS, ["#036980", "#b65316"]):
+                v = spectra[k]
+                lm = row[k + "lm_ms"]
+                ax.semilogx(
+                    v["time_ms"],
+                    100 * v["incremental"] / sum(v["incremental"]),
+                    color=color,
+                )
+                ax.axvline(lm, ls="--", color=color, label=f"{k} log mean {lm:.4g} ms")
+                ax.set_ylabel("Bin share (%)")
+                ax.legend()
+                ax.grid(alpha=0.18)
+            axes[-1].set_xlabel("Relaxation time (ms) • Fajt et al. (2024)\n" + DOI)
+            self.fig.suptitle(
+                f"{name} • {state} • {source}\nBulk T1lm / T2lm = {row['ratio']:.4g}",
+                fontsize=11,
+            )
+            self.canvas.draw_idle()
+            self.status.setText(
+                "Independent 1D descriptor only. No direct rock property inference. "
+                + (
+                    "Relative residuals "
+                    + ", ".join(
+                        f"{k} {diag[k + '_relative_residual']:.3g}" for k in KINDS
+                    )
+                    if mode
+                    else ""
+                )
+            )
+            if save:
+                path, _ = QFileDialog.getSaveFileName(
+                    self,
+                    "New or existing study • append one row",
+                    "",
+                    "CSV (*.csv)",
+                    options=QFileDialog.DontConfirmOverwrite,
+                )
+                if not path:
+                    return
+                path = Path(path if path.lower().endswith(".csv") else path + ".csv")
+                existing = path.exists()
+                if existing:
+                    rows = read_study(path)
+                    if list(rows[0]) != list(row) or any(
+                        r["sample_id"].strip().casefold() == name.casefold()
+                        or r["source"] != source
+                        or r["state"] != state
+                        for r in rows
+                    ):
+                        raise ValueError(
+                            "Use a matching study with unique core IDs, same source and state."
+                        )
+                with path.open("a", encoding="utf-8-sig", newline="") as f:
+                    writer = csv.DictWriter(f, fieldnames=row.keys())
+                    if not existing:
+                        writer.writeheader()
+                    writer.writerow(row)
+                self.status.setText(
+                    f"Added {name} to {path.name}. Keep role predict for a blind comparison."
+                )
+        except (OSError, ValueError, KeyError, TypeError, IndexError, csv.Error) as exc:
+            self.error(str(exc))
+
+    def compare_lab(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Study with training measurements", "", "CSV (*.csv)"
+        )
+        if not path:
+            return
+        try:
+            rows = read_study(path)
+            target = self.target.currentText()
+            results = calibrate(rows, target)
+            self.disable_selector()
+            self.map_ax = None
+            self.reset_chart()
+            ax = self.fig.subplots()
+            train = [r for r in rows if r["role"] == "train"]
+            ax.scatter(
+                [float(r["ratio"]) for r in train],
+                [float(r[target]) for r in train],
+                label="Training lab values",
+            )
+            for key, marker, label in [
+                ("predicted", "x", "Held-out estimates"),
+                ("measured", "s", "Held-out lab values"),
+            ]:
+                data = [r for r in results if r[key] != ""]
+                if data:
+                    ax.scatter(
+                        [float(r["ratio"]) for r in data],
+                        [float(r[key]) for r in data],
+                        marker=marker,
+                        label=label,
+                    )
+            ax.set(
+                xscale="log",
+                xlabel="Bulk T1lm / T2lm • Fajt et al. (2024)",
+                ylabel=target,
+                title="Exploratory local regression",
+            )
+            if target == "permeability_mD":
+                ax.set_yscale("log")
+            ax.legend()
+            self.canvas.draw_idle()
+            errors = [abs(r["error"]) for r in results if r["error"] != ""]
+            count = sum(r["predicted"] != "" for r in results)
+            self.status.setText(
+                f"{count}/{len(results)} held-out estimates within range. "
+                + (
+                    f"Mean absolute error {np.mean(errors):.4g} ({len(errors)} checked)."
+                    if errors
+                    else "No independent accuracy check yet."
+                )
+            )
+            dest, _ = QFileDialog.getSaveFileName(
+                self, "Save separate estimates and errors", "", "CSV (*.csv)"
+            )
+            if dest:
+                dest = Path(dest if dest.lower().endswith(".csv") else dest + ".csv")
+                if dest.resolve() == Path(path).resolve():
+                    raise ValueError("Choose a different results file")
+                for r in results:
+                    r["study_sha256"] = sha256(path)
+                self.write_csv(dest, results[0].keys(), [r.values() for r in results])
+        except (OSError, ValueError, KeyError, TypeError, csv.Error) as exc:
+            self.error(str(exc))
+
+    def hint(self, w, message):
+        w.setProperty("guide", message)
+        w.installEventFilter(self)
+
+    def setup_help(self):
+        dock = QDockWidget("Context help", self)
+        dock.setWidget(self.helptext)
+        self.addDockWidget(Qt.RightDockWidgetArea, dock)
+        self.resizeDocks([dock], [165], Qt.Vertical)
+        self.view_menu.addAction(dock.toggleViewAction())
+        for w, message in [
+            (
+                self.source_mode,
+                "Choose processed distributions or fit separate raw signals. Differential mode subtracts matched dry signals before fitting. Verify phase, gain, and inversion recovery / CPMG assumptions.",
+            ),
+            (
+                self.state,
+                "Record sample preparation. Save a Dry session with both raw signals before using the saturated minus dry option.",
+            ),
+            (
+                self.target,
+                "Select a lab target. Porosity and permeability need routine core data. Mineral fractions need XRD. Wettability needs Amott–Harvey or USBM tests.",
+            ),
+            (
+                self.levels,
+                "Choose the number of visual contour levels. Raw cutoff calculations stay unchanged.",
+            ),
+            (
+                self.threshold,
+                "Include every raw grid bin at or above this percentage of the peak bin. The result sums modeled mass across all islands.",
+            ),
+            (
+                self.outline,
+                "Show the cyan boundary of the raw bins included in the cutoff calculation.",
+            ),
+            (self.azimuth, "Rotate the 3D camera horizontally in degrees."),
+            (
+                self.elevation,
+                "Tilt the 3D camera above or below the surface in degrees.",
+            ),
+            (self.canvas3d, HELP["3D"]),
+            (
+                self.canvas,
+                "Use the toolbar to zoom or pan. On a model map, turn off navigation before dragging a region.",
+            ),
+            (
+                self.smooth,
+                "Blur the displayed intensity in bin units. Zero disables Gaussian smoothing.",
+            ),
+            (
+                self.gamma,
+                "Adjust color contrast. Values below one brighten weak intensities.",
+            ),
+            (
+                self.resolution,
+                "Choose how many display intervals to draw between adjacent raw bins.",
+            ),
+            (
+                self.vmin,
+                "Set the lower color scale limit as a fraction of displayed peak intensity.",
+            ),
+            (self.vmax, "Set the upper color scale limit. Keep it above the minimum."),
+            (
+                self.viewstyle,
+                "Switch between a heat map, contour bands or a combined view.",
+            ),
+            (self.cmap, "Change the palette for the map and 3D surface."),
+        ]:
+            self.hint(w, message)
+        messages = {
+            "Plot log means": "Plot separately normalized 1D spectra and their weighted geometric means. The ratio describes the whole sample. "
+            + REFERENCE,
+            "Add core to study CSV": "Append one core to a new or existing study. Use comparable acquisitions. Fill lab columns later and mark calibration cores train, leaving independent cores as predict.",
+            "Test local calibration": "Choose a study CSV with at least five training cores and one predict row. Fit a local trend against log ratio. Save estimates separately and rerun with held-out measurements to check errors. This regression is an exploratory extension.",
+            "Clear regions": "Remove all selected rectangles and their numerical results from this analysis.",
+            "Return to model": "Redisplay the last generated map without clearing your regions.",
+            "Compare T1 and T2": "Overlay the two original incremental and cumulative curves and highlight interior peaks.",
+            "Export chart PNG (300 dpi)": "Save the currently visible central plot at 300 dpi.",
+            "Export 3D model PNG (300 dpi)": "Save a larger rendering of the illustrative surface at the current camera angle.",
+        }
+        for b in self.findChildren(QPushButton):
+            label = b.text()
+            if label.startswith("Fit "):
+                self.hint(
+                    b,
+                    "Fit an exploratory nonnegative 1D spectrum. T1 assumes inversion recovery and T2 assumes CPMG. Check the residual and signal polarity.",
+                )
+            elif label.endswith("distribution"):
+                self.hint(
+                    b,
+                    "Review the imported distribution, cumulative curve, weighted statistics and interior peaks.",
+                )
+            elif label in messages:
+                self.hint(b, messages[label])
+        for key, w in self.fields.items():
+            self.hint(
+                w,
+                key
+                + " • "
+                + (
+                    "Use a unique core identifier for the study and the same ID for paired dry and saturated sessions."
+                    if key == "Sample ID"
+                    else "Enter measured sample metadata. Saved with the session and JSON export. This field does not train a model."
+                ),
+            )
+        for w in self.toolbar.findChildren(QToolButton):
+            if w.toolTip():
+                self.hint(w, w.toolTip())
+        for menu in self.findChildren(QMenu):
+            menu.hovered.connect(
+                lambda a: self.helptext.setPlainText(
+                    {
+                        "Open session…": "Restore data, sample information, fits and regions from a saved session.",
+                        "Save session…": "Save data, sample information and analysis settings in a portable JSON file.",
+                    }.get(a.text(), "Show or hide the " + a.text() + " panel.")
+                )
+            )
 
     def analysis_controls(self):
         menu = self.menuBar().addMenu("File")
@@ -248,6 +590,9 @@ class MainWindow(QMainWindow):
                 )
             data = dict(
                 version=1,
+                state=self.state.currentText(),
+                study_source=self.source_mode.currentText(),
+                reference_1D=REFERENCE,
                 spectra=self.spectra,
                 signals=self.signals,
                 fits=list(self.fits),
@@ -354,6 +699,12 @@ class MainWindow(QMainWindow):
                 fits,
             )
             self.joint, self.method, self.regions = joint, method or "rank", regions
+            self.state.setCurrentIndex(
+                max(0, self.state.findText(str(d.get("state", ""))))
+            )
+            self.source_mode.setCurrentIndex(
+                max(0, self.source_mode.findText(str(d.get("study_source", ""))))
+            )
             self.pair.setCurrentIndex(METHODS.index(self.method))
             for k, w in self.fields.items():
                 w.setText(sample[k])
@@ -414,6 +765,7 @@ class MainWindow(QMainWindow):
         b.clicked.connect(self.generate)
         self.explain(b, "Map")
         self.analysis_controls()
+        self.study_controls()
         g = self.group("Chart controls")
         self.cmap = QComboBox()
         self.cmap.addItems(
@@ -566,6 +918,7 @@ class MainWindow(QMainWindow):
         self.dock3d.visibilityChanged.connect(lambda on: self.draw_3d() if on else None)
         self.dock3d.visibilityChanged.connect(self.sync_3d_checkbox)
         menu = self.menuBar().addMenu("View")
+        self.view_menu = menu
         menu.addAction(self.sampledock.toggleViewAction())
         menu.addAction(self.dock3d.toggleViewAction())
 
@@ -1083,6 +1436,15 @@ class MainWindow(QMainWindow):
         if not folder:
             return
         out = Path(folder)
+        if all(k in self.spectra for k in KINDS):
+            row = descriptor(self.spectra)
+            row.update(
+                sample_id=self.fields["Sample ID"].text(),
+                state=self.state.currentText(),
+                source="GeoSpec distributions",
+                reference_1D=REFERENCE,
+            )
+            self.write_csv(out / "bulk_1D_ratio.csv", row.keys(), [row.values()])
         for kind, vals in self.spectra.items():
             stats, peaks = summary(vals)
             self.write_csv(
@@ -1160,6 +1522,8 @@ class MainWindow(QMainWindow):
                 ([r[k] for k in self.regions[0]] for r in self.regions),
             )
         metadata = {
+            "reference_1D": REFERENCE,
+            "sample_state": self.state.currentText(),
             "sample": {k: v.text() for k, v in self.fields.items()},
             "source_files": self.sources,
             "measurement_type": "Independent 1D T1 and T2",

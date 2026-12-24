@@ -61,6 +61,16 @@ def test_desktop(tmp_path, monkeypatch):
     w.distributions(["T1", "T2"])
     w.canvas.draw()
     w.fields["Sample ID"].setText("Core A")
+    from PySide6.QtCore import QEvent
+
+    qt.sendEvent(w.threshold, QEvent(QEvent.FocusIn))
+    assert "raw grid" in w.helptext.toPlainText()
+    w.state.setCurrentIndex(1)
+    f = tmp_path / "study.csv"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **kw: (str(f), ""))
+    w.core_view(True)
+    w.canvas.draw()
+    assert "10.1038/s41598-024-75945-6" in f.read_text()
     w.generate()
     for style in [1, 2, 0]:
         w.viewstyle.setCurrentIndex(style)
@@ -81,7 +91,9 @@ def test_desktop(tmp_path, monkeypatch):
     w.save_session()
     w.clear_regions()
     w.fields["Sample ID"].clear()
+    w.state.setCurrentIndex(0)
     w.open_session()
+    assert w.state.currentIndex() == 1
     assert w.fields["Sample ID"].text() == "Core A"
     assert w.regions[0]["model_share_percent"] == pytest.approx(60)
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *a: str(tmp_path))
