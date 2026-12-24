@@ -94,8 +94,6 @@ class MainWindow(QMainWindow):
         b=QPushButton('Export chart PNG (300 dpi)');g.addWidget(b);b.clicked.connect(self.export_png)
         b=QPushButton('Export 3D model PNG (300 dpi)');g.addWidget(b);b.clicked.connect(self.export_3d_png)
         b=QPushButton('Export ALL numerical data CSV');g.addWidget(b);b.clicked.connect(self.export_numbers);self.explain(b,'Export')
-        g=self.group('About')
-        b=QPushButton('About LF-NMR Analyzer');g.addWidget(b);b.clicked.connect(self.show_about)
         self.sidebar.addStretch()
 
     def setup_docks(self):
@@ -292,12 +290,6 @@ class MainWindow(QMainWindow):
         self.draw_3d()
         path,_=QFileDialog.getSaveFileName(self,'Export 3D model','','PNG (*.png)')
         if path:self.fig3d.savefig(path if path.lower().endswith('.png') else path+'.png',dpi=300)
-    def show_about(self):
-        QMessageBox.about(self,'About LF-NMR Rock Core Analyzer',
-            'LF-NMR Rock Core Analyzer v0.7\nCreator: Skal Bench / Sohaib\n\n'
-            'Scientific notice: maps paired from independent 1D T1 and T2 spectra '
-            'are illustrative models, not measured 2D correlations. '
-            'Region shares describe assumed model probability, not calibrated porosity or fluid content.')
     def export_numbers(self):
         if not self.spectra and not self.signals:self.error('Import data before exporting.');return
         folder=QFileDialog.getExistingDirectory(self,'Select export folder')
