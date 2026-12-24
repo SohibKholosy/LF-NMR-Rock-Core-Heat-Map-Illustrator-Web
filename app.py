@@ -1,4 +1,4 @@
-"""LF-NMR Rock Core Analyzer v0.6 | GeoSpec-focused desktop application."""
+"""LF-NMR Rock Core Analyzer v0.7 | GeoSpec-focused desktop application."""
 import csv
 import json
 import sys
@@ -92,7 +92,10 @@ class MainWindow(QMainWindow):
             b.clicked.connect(lambda checked=False,k=kind:self.fit_signal(k))
         g=self.group('Data export')
         b=QPushButton('Export chart PNG (300 dpi)');g.addWidget(b);b.clicked.connect(self.export_png)
+        b=QPushButton('Export 3D model PNG (300 dpi)');g.addWidget(b);b.clicked.connect(self.export_3d_png)
         b=QPushButton('Export ALL numerical data CSV');g.addWidget(b);b.clicked.connect(self.export_numbers);self.explain(b,'Export')
+        g=self.group('About')
+        b=QPushButton('About LF-NMR Analyzer');g.addWidget(b);b.clicked.connect(self.show_about)
         self.sidebar.addStretch()
 
     def setup_docks(self):
@@ -283,6 +286,18 @@ class MainWindow(QMainWindow):
     def export_png(self):
         path,_=QFileDialog.getSaveFileName(self,'Export chart','','PNG (*.png)')
         if path:self.fig.savefig(path if path.lower().endswith('.png') else path+'.png',dpi=300)
+    def export_3d_png(self):
+        if self.joint is None:
+            self.error('Generate an illustrative model before exporting the 3D image.');return
+        self.draw_3d()
+        path,_=QFileDialog.getSaveFileName(self,'Export 3D model','','PNG (*.png)')
+        if path:self.fig3d.savefig(path if path.lower().endswith('.png') else path+'.png',dpi=300)
+    def show_about(self):
+        QMessageBox.about(self,'About LF-NMR Rock Core Analyzer',
+            'LF-NMR Rock Core Analyzer v0.7\nCreator: Skal Bench / Sohaib\n\n'
+            'Scientific notice: maps paired from independent 1D T1 and T2 spectra '
+            'are illustrative models, not measured 2D correlations. '
+            'Region shares describe assumed model probability, not calibrated porosity or fluid content.')
     def export_numbers(self):
         if not self.spectra and not self.signals:self.error('Import data before exporting.');return
         folder=QFileDialog.getExistingDirectory(self,'Select export folder')
