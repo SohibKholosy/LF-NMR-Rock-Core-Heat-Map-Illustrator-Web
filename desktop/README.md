@@ -3,7 +3,11 @@
 Windows 10/11 research prototype for GeoSpec 2 MHz **separate 1D T1 and T2** measurements.
 
 ## Start
-Install 64-bit Python 3.12 with the Windows launcher. Double-click `Install_Once.bat` once and then `Start_LF_NMR.bat`. The scripts use a local virtual environment and `requirements-desktop.txt`.
+For the easiest setup, [download the portable Windows ZIP](https://github.com/SohibKholosy/LF-NMR-Rock-Core-Heat-Map-Illustrator-Web/releases/download/desktop-v0.7-preview.1/LF-NMR-Windows-x64.zip), select **Extract All**, then run **LF-NMR.exe**. Keep the supporting folder with it. No batch files or Python installation are needed.
+
+For source code, extract the whole repository into a writable folder. Install 64-bit Python 3.12 with the Windows launcher or add Python to PATH. The scripts also look for 64-bit Python 3.11, 3.13 and 3.14. Double-click `desktop/Start_LF_NMR.bat`. First startup uses `Install_Once.bat` to install dependencies into `.venv` and requires internet access. Leave the console open until the window appears. You can run the installer separately to repair dependencies.
+
+If setup fails, copy the first error shown in the console. If you moved an existing source installation, rename the desktop folder's `.venv` directory and start again.
 
 ## Main workflow
 1. Import **T1 porosity** and **T2 porosity** files. They must be processed GeoSpec 1D spectra with relaxation time (ms), incremental porosity fraction, cumulative porosity fraction.
