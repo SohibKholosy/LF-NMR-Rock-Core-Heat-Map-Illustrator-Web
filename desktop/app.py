@@ -56,6 +56,7 @@ from core_study import (
     calibrate,
     descriptor,
     from_signals,
+    quick_values,
     read_study,
     study_row,
 )
@@ -168,7 +169,29 @@ class MainWindow(QMainWindow):
             g.addWidget(b)
         self.target = QComboBox()
         self.target.addItems(list(TARGETS))
+        g.addWidget(QLabel("Property • GeoSpec distributions"))
         g.addWidget(self.target)
+        self.result = QLabel()
+        self.result.setWordWrap(True)
+        self.result.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.result.setStyleSheet("padding: 6px; border: 1px solid #779ca7;")
+        g.addWidget(self.result)
+        self.phi_scale = QDoubleSpinBox()
+        self.sdr_a = QDoubleSpinBox()
+        for w, label, default in [
+            (self.phi_scale, "Porosity scale", 1),
+            (self.sdr_a, "SDR coefficient A", 4),
+        ]:
+            w.setDecimals(5)
+            w.setRange(0.00001, 100000)
+            w.setSingleStep(0.1)
+            w.setValue(default)
+            g.addWidget(QLabel(label))
+            g.addWidget(w)
+            w.valueChanged.connect(self.refresh_result)
+        self.state.currentIndexChanged.connect(self.refresh_result)
+        self.target.currentIndexChanged.connect(self.refresh_result)
+        self.refresh_result()
         b = QPushButton("Test local calibration")
         b.clicked.connect(self.compare_lab)
         g.addWidget(b)
@@ -177,6 +200,65 @@ class MainWindow(QMainWindow):
         link.setWordWrap(True)
         self.hint(link, REFERENCE)
         g.addWidget(link)
+
+    def quick_row(self):
+        return quick_values(
+            self.spectra,
+            self.phi_scale.value(),
+            self.sdr_a.value(),
+            self.state.currentText(),
+        )
+
+    def refresh_result(self, *_):
+        row = self.quick_row()
+        target = self.target.currentText()
+        lines = []
+        if target == "porosity_pct":
+            lines.append("GeoSpec totals • apparent porosity")
+            for k in KINDS:
+                if k not in self.spectra:
+                    continue
+                val = row[k + "_reported_pct"]
+                scaled = row[k + "_scaled_pct"]
+                if val == "":
+                    lines.append(f"{k} • check fraction units")
+                    continue
+                if val == 100:
+                    lines.append(f"{k} • total 1, check normalization")
+                    continue
+                lines.append(f"{k}   {val:.5g}%")
+                if self.phi_scale.value() != 1:
+                    label = f"{scaled:.5g}%" if scaled != "" else "check scale"
+                    lines.append(f"Adjusted {k}   {label}")
+            if not self.spectra:
+                lines.append("Import a T1 or T2 porosity file.")
+            lines.append("Verify instrument calibration and saturation.")
+        elif target == "permeability_mD":
+            lines.append("SDR permeability • estimated")
+            for key, label in [
+                ("T2lm_ms", "T2 log mean"),
+                ("T2_reported_pct", "T2 input"),
+                ("baseline_SDR_mD", "Baseline"),
+                ("scenario_SDR_mD", "Adjusted"),
+            ]:
+                value = row[key]
+                if value == "" or (label == "Adjusted" and not self.adjusted()):
+                    continue
+                unit = {"T2lm_ms": "ms", "T2_reported_pct": "%"}.get(key, "mD")
+                lines.append(f"{label}   {value:.5g} {unit}")
+            lines.append(row["status"])
+        else:
+            method = "XRD" if "XRD" in target else target.replace("_", "–")
+            lines.append(f"Requires {method} measurements or a calibrated study.")
+            if all(k in self.spectra for k in KINDS):
+                ratio = descriptor(self.spectra)["ratio"]
+                lines.append(f"Bulk T1lm/T2lm = {ratio:.4g} (descriptor only)")
+        self.result.setText("\n".join(lines))
+        self.sdr_a.setEnabled(target == "permeability_mD")
+        self.phi_scale.setEnabled(target in ("porosity_pct", "permeability_mD"))
+
+    def adjusted(self):
+        return self.phi_scale.value() != 1 or self.sdr_a.value() != 4
 
     def core_view(self, save=False):
         try:
@@ -379,7 +461,15 @@ class MainWindow(QMainWindow):
             ),
             (
                 self.target,
-                "Select a lab target. Porosity and permeability need routine core data. Mineral fractions need XRD. Wettability needs Amott–Harvey or USBM tests.",
+                "Select a property for immediate GeoSpec totals or exploratory SDR permeability. Raw signal amplitudes have no absolute porosity scale. Mineralogy and wettability require independent references.",
+            ),
+            (
+                self.phi_scale,
+                "Optional multiplier for the imported fractions. Use a factor established from comparable reference cores. Leave at 1 for original totals.",
+            ),
+            (
+                self.sdr_a,
+                "SDR permeability in mD = A × T2 porosity fraction⁴ × T2 log mean (ms)². A = 4 is an illustrative sandstone starting value. Validate for your rock and acquisition conditions.",
             ),
             (
                 self.levels,
@@ -567,6 +657,9 @@ class MainWindow(QMainWindow):
         "azimuth",
         "outline",
         "cumulative",
+        "phi_scale",
+        "sdr_a",
+        "target",
     )
 
     def save_session(self):
@@ -674,6 +767,9 @@ class MainWindow(QMainWindow):
             sample = {k: str(d["sample"][k]) for k in self.fields}
             sources = d["sources"]
             settings = d["settings"]
+            settings.setdefault("target", "porosity_pct")
+            settings.setdefault("phi_scale", 1)
+            settings.setdefault("sdr_a", 4)
             if not isinstance(sources, dict) or settings["vmin"] >= settings["vmax"]:
                 raise ValueError("Invalid session")
             for name in self.settings:
@@ -719,6 +815,7 @@ class MainWindow(QMainWindow):
                         else w.setValue
                     )
                     setter(settings[name])
+            self.refresh_result()
             self.region_label.setText(f"{len(regions)} restored regions")
             self.mass.clear()
             self.status.setText("Analysis restored • " + Path(path).name)
@@ -965,6 +1062,7 @@ class MainWindow(QMainWindow):
                 "sha256": sha256(path),
             }
             if typ == "porosity":
+                self.refresh_result()
                 self.joint = None
                 self.clear_regions()
                 self.mass.clear()
@@ -1436,6 +1534,12 @@ class MainWindow(QMainWindow):
         if not folder:
             return
         out = Path(folder)
+        if self.spectra:
+            preview = self.quick_row()
+            preview["sample_id"] = self.fields["Sample ID"].text()
+            self.write_csv(
+                out / "exploratory_properties.csv", preview.keys(), [preview.values()]
+            )
         if all(k in self.spectra for k in KINDS):
             row = descriptor(self.spectra)
             row.update(

@@ -65,6 +65,14 @@ def test_desktop(tmp_path, monkeypatch):
 
     qt.sendEvent(w.threshold, QEvent(QEvent.FocusIn))
     assert "raw grid" in w.helptext.toPlainText()
+    assert "5%" in w.result.text()
+    w.target.setCurrentText("permeability_mD")
+    assert "mD" in w.result.text()
+    w.sdr_a.setValue(2)
+    assert "Adjusted" in w.result.text()
+    w.target.setCurrentText("USBM")
+    assert "Requires" in w.result.text()
+    w.target.setCurrentText("permeability_mD")
     w.state.setCurrentIndex(1)
     f = tmp_path / "study.csv"
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **kw: (str(f), ""))
@@ -91,13 +99,17 @@ def test_desktop(tmp_path, monkeypatch):
     w.save_session()
     w.clear_regions()
     w.fields["Sample ID"].clear()
+    w.sdr_a.setValue(4)
     w.state.setCurrentIndex(0)
     w.open_session()
     assert w.state.currentIndex() == 1
+    assert w.sdr_a.value() == 2
+    assert "Adjusted" in w.result.text()
     assert w.fields["Sample ID"].text() == "Core A"
     assert w.regions[0]["model_share_percent"] == pytest.approx(60)
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *a: str(tmp_path))
     w.export_numbers()
+    assert "baseline_SDR_mD" in (tmp_path / "exploratory_properties.csv").read_text()
     assert (
         json.loads((tmp_path / "analysis_metadata.json").read_text())["model_type"]
         == "rank"

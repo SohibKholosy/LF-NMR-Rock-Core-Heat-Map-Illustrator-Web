@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from core_study import TARGETS, calibrate, descriptor, from_signals
+from core_study import TARGETS, calibrate, descriptor, from_signals, quick_values
 
 
 def test_log_mean():
@@ -62,3 +62,18 @@ def test_holdout(target):
     rows[5]["sample_id"] = "0"
     with pytest.raises(ValueError, match="unique"):
         calibrate(rows, target)
+
+
+def test_sdr_scenario():
+    t2 = {"time_ms": np.array([10, 1000]), "incremental": np.array([0.1, 0.1])}
+    row = quick_values({"T2": t2}, scale=0.5, coefficient=2)
+    assert row["T2_reported_pct"] == pytest.approx(20)
+    assert row["T2_scaled_pct"] == pytest.approx(10)
+    assert row["T2lm_ms"] == pytest.approx(100)
+    assert row["baseline_SDR_mD"] == pytest.approx(64)
+    assert row["scenario_SDR_mD"] == pytest.approx(2)
+    assert quick_values({"T2": t2}, state="Dry")["scenario_SDR_mD"] == ""
+    assert quick_values({"T1": t2})["scenario_SDR_mD"] == ""
+    for total in (1, 20):
+        bad = dict(t2, incremental=np.array([total / 2] * 2))
+        assert quick_values({"T2": bad})["baseline_SDR_mD"] == ""

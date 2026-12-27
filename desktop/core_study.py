@@ -193,3 +193,50 @@ def calibrate(rows, target):
     if not output:
         raise ValueError("Mark at least one independent core as predict")
     return output
+
+
+def quick_values(spectra, scale=1.0, coefficient=4.0, state="Unspecified"):
+    """Use GeoSpec fractions only. Never treat raw signal amplitude as porosity."""
+    if not (0 < scale < np.inf and 0 < coefficient < np.inf):
+        raise ValueError("Scale and coefficient must be positive and finite")
+    out = {
+        "state": state,
+        "source": "GeoSpec 1D incremental fractions",
+        "porosity_scale": scale,
+        "SDR_A": coefficient,
+        "model": "Exploratory SDR A * phi_T2^4 * T2lm_ms^2, assumes full water saturation",
+        "T2lm_ms": "",
+        "baseline_SDR_mD": "",
+        "scenario_SDR_mD": "",
+        "status": "Import T2 porosity",
+    }
+    for k in KINDS:
+        out[k + "_reported_pct"] = ""
+        out[k + "_scaled_pct"] = ""
+        if k not in spectra:
+            continue
+        phi = float(np.sum(spectra[k]["incremental"]))
+        if not 0 < phi <= 1:
+            if k == "T2":
+                out["status"] = "Check T2 units. Expected fractions in (0, 1]."
+            continue
+        out[k + "_reported_pct"] = 100 * phi
+        if phi * scale <= 1:
+            out[k + "_scaled_pct"] = 100 * phi * scale
+        if k != "T2":
+            continue
+        lm = float(summary(spectra[k])[0]["geometric_mean_ms"])
+        out["T2lm_ms"] = lm
+        if state == "Dry":
+            out["status"] = "SDR unavailable for dry samples"
+            continue
+        if phi == 1:
+            out["status"] = "Check T2 normalization. Total equals one."
+            continue
+        out["baseline_SDR_mD"] = 4 * phi**4 * lm**2
+        if phi * scale >= 1:
+            out["status"] = "Adjusted fraction must be below one"
+            continue
+        out["scenario_SDR_mD"] = coefficient * (phi * scale) ** 4 * lm**2
+        out["status"] = "Exploratory only. Assumes full water saturation."
+    return out
