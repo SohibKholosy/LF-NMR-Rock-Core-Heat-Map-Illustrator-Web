@@ -9,6 +9,9 @@ permissions:
 jobs:
   desktop:
     runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -19,8 +22,31 @@ jobs:
       - run: ruff format --check .
       - run: python -m pytest -q
       - run: python -m PyInstaller --noconfirm --windowed --onedir --name LF-NMR --collect-all odf app.py
+      - name: Check online entry points
+        working-directory: .
+        run: python -m py_compile "Download streamlit_app.py" online/streamlit_app.py online/analysis.py
       - uses: actions/upload-artifact@v4
         with:
           name: LF-NMR-Windows-x64
-          path: dist/LF-NMR/
+          path: desktop/dist/LF-NMR/
           if-no-files-found: error
+
+  preview:
+    needs: desktop
+    if: github.event_name == 'push' && github.ref == 'refs/heads/desktop-v0.7-upgrade' && contains(github.event.head_commit.message, '[desktop-preview]')
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: LF-NMR-Windows-x64
+          path: LF-NMR
+      - name: Publish a versioned Windows preview
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if (!(Test-Path LF-NMR/LF-NMR.exe)) { throw 'Missing Windows executable' }
+          Compress-Archive -Path LF-NMR -DestinationPath LF-NMR-Windows-x64.zip
+          gh release create desktop-v0.7-preview.1 LF-NMR-Windows-x64.zip --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --prerelease --title "LF-NMR Desktop v0.7 • Windows x64 preview 1" --notes "Extract the entire ZIP and run LF-NMR.exe. Unsigned evaluation build. Native launch and experimental validation are pending."
