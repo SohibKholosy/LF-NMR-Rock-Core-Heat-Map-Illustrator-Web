@@ -178,10 +178,15 @@ class MainWindow(QMainWindow):
         g.addWidget(self.result)
         self.phi_scale = QDoubleSpinBox()
         self.sdr_a = QDoubleSpinBox()
-        for w, label, default in [
+        self.sdr_m = QDoubleSpinBox()
+        self.sdr_n = QDoubleSpinBox()
+        self.sdr_controls = [
             (self.phi_scale, "Porosity scale", 1),
             (self.sdr_a, "SDR coefficient A", 4),
-        ]:
+            (self.sdr_m, "m • porosity exponent", 4),
+            (self.sdr_n, "n • T2 exponent", 2),
+        ]
+        for w, label, default in self.sdr_controls:
             w.setDecimals(5)
             w.setRange(0.00001, 100000)
             w.setSingleStep(0.1)
@@ -189,6 +194,9 @@ class MainWindow(QMainWindow):
             g.addWidget(QLabel(label))
             g.addWidget(w)
             w.valueChanged.connect(self.refresh_result)
+        self.reset_sdr = QPushButton("Reset SDR and scale")
+        self.reset_sdr.clicked.connect(self.reset_parameters)
+        g.addWidget(self.reset_sdr)
         self.state.currentIndexChanged.connect(self.refresh_result)
         self.target.currentIndexChanged.connect(self.refresh_result)
         self.refresh_result()
@@ -207,6 +215,8 @@ class MainWindow(QMainWindow):
             self.phi_scale.value(),
             self.sdr_a.value(),
             self.state.currentText(),
+            m=self.sdr_m.value(),
+            n=self.sdr_n.value(),
         )
 
     def refresh_result(self, *_):
@@ -254,11 +264,19 @@ class MainWindow(QMainWindow):
                 ratio = descriptor(self.spectra)["ratio"]
                 lines.append(f"Bulk T1lm/T2lm = {ratio:.4g} (descriptor only)")
         self.result.setText("\n".join(lines))
-        self.sdr_a.setEnabled(target == "permeability_mD")
+        for w in (self.sdr_a, self.sdr_m, self.sdr_n):
+            w.setEnabled(target == "permeability_mD")
+        self.reset_sdr.setEnabled(self.adjusted())
         self.phi_scale.setEnabled(target in ("porosity_pct", "permeability_mD"))
 
     def adjusted(self):
-        return self.phi_scale.value() != 1 or self.sdr_a.value() != 4
+        return any(w.value() != default for w, _, default in self.sdr_controls)
+
+    def reset_parameters(self):
+        for w, _, default in self.sdr_controls:
+            with QSignalBlocker(w):
+                w.setValue(default)
+        self.refresh_result()
 
     def core_view(self, save=False):
         try:
@@ -469,7 +487,19 @@ class MainWindow(QMainWindow):
             ),
             (
                 self.sdr_a,
-                "SDR permeability in mD = A × T2 porosity fraction⁴ × T2 log mean (ms)². A = 4 is an illustrative sandstone starting value. Validate for your rock and acquisition conditions.",
+                "SDR permeability in mD = A × φ^m × T2lm^n. Use a coefficient fitted with porosity as a fraction and T2 in ms. Changing n changes the units of A.",
+            ),
+            (
+                self.sdr_m,
+                "Exponent on scaled T2 porosity. With φ below one, raising m reduces estimated permeability. Baseline m = 4.",
+            ),
+            (
+                self.sdr_n,
+                "Exponent on the T2 log mean in milliseconds. Baseline n = 2. Validate the fitted parameters on independent cores.",
+            ),
+            (
+                self.reset_sdr,
+                "Restore the baseline A = 4, m = 4, n = 2 and porosity scale = 1. Imported data remain unchanged.",
             ),
             (
                 self.levels,
@@ -659,6 +689,8 @@ class MainWindow(QMainWindow):
         "cumulative",
         "phi_scale",
         "sdr_a",
+        "sdr_m",
+        "sdr_n",
         "target",
     )
 
@@ -770,6 +802,8 @@ class MainWindow(QMainWindow):
             settings.setdefault("target", "porosity_pct")
             settings.setdefault("phi_scale", 1)
             settings.setdefault("sdr_a", 4)
+            settings.setdefault("sdr_m", 4)
+            settings.setdefault("sdr_n", 2)
             if not isinstance(sources, dict) or settings["vmin"] >= settings["vmax"]:
                 raise ValueError("Invalid session")
             for name in self.settings:

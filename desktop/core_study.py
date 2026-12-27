@@ -195,16 +195,21 @@ def calibrate(rows, target):
     return output
 
 
-def quick_values(spectra, scale=1.0, coefficient=4.0, state="Unspecified"):
+def quick_values(spectra, scale=1.0, coefficient=4.0, state="Unspecified", *, m=4, n=2):
     """Use GeoSpec fractions only. Never treat raw signal amplitude as porosity."""
     if not (0 < scale < np.inf and 0 < coefficient < np.inf):
         raise ValueError("Scale and coefficient must be positive and finite")
+    if not (0 < m < np.inf and 0 < n < np.inf):
+        raise ValueError("SDR exponents must be positive and finite")
     out = {
         "state": state,
         "source": "GeoSpec 1D incremental fractions",
         "porosity_scale": scale,
         "SDR_A": coefficient,
-        "model": "Exploratory SDR A * phi_T2^4 * T2lm_ms^2, assumes full water saturation",
+        "SDR_m": m,
+        "SDR_n": n,
+        "model": "SDR A * (scale * phi_T2)^m * T2lm_ms^n, assumes full water saturation",
+        "baseline_model": "4 * phi_T2^4 * T2lm_ms^2",
         "T2lm_ms": "",
         "baseline_SDR_mD": "",
         "scenario_SDR_mD": "",
@@ -233,10 +238,20 @@ def quick_values(spectra, scale=1.0, coefficient=4.0, state="Unspecified"):
         if phi == 1:
             out["status"] = "Check T2 normalization. Total equals one."
             continue
-        out["baseline_SDR_mD"] = 4 * phi**4 * lm**2
+        with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+            baseline = 4 * phi**4 * np.power(lm, 2)
+        if not 0 < baseline < np.inf:
+            out["status"] = "Baseline outside numerical range"
+            continue
+        out["baseline_SDR_mD"] = baseline
         if phi * scale >= 1:
             out["status"] = "Adjusted fraction must be below one"
             continue
-        out["scenario_SDR_mD"] = coefficient * (phi * scale) ** 4 * lm**2
+        with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+            estimate = coefficient * np.power(phi * scale, m) * np.power(lm, n)
+        if not 0 < estimate < np.inf:
+            out["status"] = "Adjusted value outside numerical range"
+            continue
+        out["scenario_SDR_mD"] = estimate
         out["status"] = "Exploratory only. Assumes full water saturation."
     return out

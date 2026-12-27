@@ -1,3 +1,4 @@
+import csv
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -68,8 +69,11 @@ def test_desktop(tmp_path, monkeypatch):
     assert "5%" in w.result.text()
     w.target.setCurrentText("permeability_mD")
     assert "mD" in w.result.text()
-    w.sdr_a.setValue(2)
+    w.sdr_m.setValue(3)
     assert "Adjusted" in w.result.text()
+    w.sdr_n.setValue(1.5)
+    w.sdr_a.setValue(2)
+    w.phi_scale.setValue(0.9)
     w.target.setCurrentText("USBM")
     assert "Requires" in w.result.text()
     w.target.setCurrentText("permeability_mD")
@@ -99,17 +103,31 @@ def test_desktop(tmp_path, monkeypatch):
     w.save_session()
     w.clear_regions()
     w.fields["Sample ID"].clear()
-    w.sdr_a.setValue(4)
+    w.reset_sdr.click()
+    assert not w.adjusted()
+    assert "Adjusted" not in w.result.text()
     w.state.setCurrentIndex(0)
     w.open_session()
     assert w.state.currentIndex() == 1
     assert w.sdr_a.value() == 2
+    assert w.sdr_m.value() == 3
+    assert w.sdr_n.value() == 1.5
+    assert w.phi_scale.value() == 0.9
     assert "Adjusted" in w.result.text()
     assert w.fields["Sample ID"].text() == "Core A"
     assert w.regions[0]["model_share_percent"] == pytest.approx(60)
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *a: str(tmp_path))
     w.export_numbers()
-    assert "baseline_SDR_mD" in (tmp_path / "exploratory_properties.csv").read_text()
+    with (tmp_path / "exploratory_properties.csv").open(encoding="utf-8-sig") as fh:
+        exported = next(csv.DictReader(fh))
+    assert float(exported["SDR_m"]) == 3
+    assert float(exported["SDR_n"]) == 1.5
+    assert float(exported["scenario_SDR_mD"]) != float(exported["baseline_SDR_mD"])
+    old = json.loads(f.read_text(encoding="utf-8"))
+    del old["settings"]["sdr_m"], old["settings"]["sdr_n"]
+    f.write_text(json.dumps(old))
+    w.open_session()
+    assert (w.sdr_a.value(), w.sdr_m.value(), w.sdr_n.value()) == (2, 4, 2)
     assert (
         json.loads((tmp_path / "analysis_metadata.json").read_text())["model_type"]
         == "rank"

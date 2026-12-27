@@ -77,3 +77,17 @@ def test_sdr_scenario():
     for total in (1, 20):
         bad = dict(t2, incremental=np.array([total / 2] * 2))
         assert quick_values({"T2": bad})["baseline_SDR_mD"] == ""
+
+
+def test_sdr_exponents():
+    t2 = {"time_ms": np.array([10, 1000]), "incremental": np.array([0.1, 0.1])}
+    spectra = {"T2": t2}
+    row = quick_values(spectra, coefficient=2, m=3, n=1.5)
+    assert row["baseline_SDR_mD"] == pytest.approx(64)
+    assert row["scenario_SDR_mD"] == pytest.approx(16)
+    assert quick_values(spectra, n=1000)["scenario_SDR_mD"] == ""
+    for invalid in (0, -1, np.inf, np.nan):
+        with pytest.raises(ValueError):
+            quick_values(spectra, m=invalid)
+        with pytest.raises(ValueError):
+            quick_values(spectra, n=invalid)

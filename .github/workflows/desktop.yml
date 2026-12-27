@@ -84,4 +84,4 @@ jobs:
         run: |
           if (!(Test-Path LF-NMR/LF-NMR.exe)) { throw 'Missing Windows executable' }
           Compress-Archive -Path LF-NMR -DestinationPath LF-NMR-Windows-x64.zip
-          gh release create desktop-v0.7-preview.2 LF-NMR-Windows-x64.zip --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --prerelease --title "LF-NMR Desktop v0.7 • Windows x64 preview 2" --notes "Extract the entire ZIP and run LF-NMR.exe. Unsigned evaluation build. Includes immediate GeoSpec totals and preliminary SDR estimates. Experimental validation is pending."
+          gh release create desktop-v0.7-preview.3 LF-NMR-Windows-x64.zip --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --prerelease --title "LF-NMR Desktop v0.7 • Windows x64 preview 3" --notes "Extract the entire ZIP and run LF-NMR.exe. Unsigned evaluation build. Includes immediate GeoSpec totals and adjustable SDR estimates. Experimental validation is pending."
