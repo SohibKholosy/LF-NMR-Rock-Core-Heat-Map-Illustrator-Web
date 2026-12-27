@@ -22,6 +22,41 @@ jobs:
       - run: ruff format --check .
       - run: python -m pytest -q
       - run: python -m PyInstaller --noconfirm --windowed --onedir --name LF-NMR --collect-all odf app.py
+      - name: Verify Windows source launchers and packaged startup
+        timeout-minutes: 12
+        shell: pwsh
+        run: |
+          $folder = Join-Path $env:RUNNER_TEMP 'LF NMR test'
+          New-Item -ItemType Directory -Path $folder | Out-Null
+          Copy-Item *.py, *.bat, requirements-desktop.txt -Destination $folder
+          $exe = (Resolve-Path .\dist\LF-NMR\LF-NMR.exe).Path
+          Set-Location $folder
+          function Test-DesktopWindow($file, $processName) {
+            $p = Start-Process -FilePath $file -PassThru
+            try {
+              for ($i=0; $i -lt 180; $i++) {
+                Start-Sleep -Seconds 2
+                if ($p.HasExited) { throw "Launcher exited before showing a window ($file)" }
+                $window = Get-Process -Name $processName -ErrorAction SilentlyContinue |
+                  Where-Object { $_.MainWindowTitle -like 'LF-NMR Rock Core Analyzer*' } |
+                  Select-Object -First 1
+                if ($window -and $window.Responding) {
+                  Write-Host "Responsive window from $file"
+                  $null = $window.CloseMainWindow()
+                  if (!$p.WaitForExit(30000) -or $p.ExitCode -ne 0) { throw 'Unexpected shutdown' }
+                  return
+                }
+              }
+              throw "No responsive LF-NMR window from $file"
+            } finally {
+              if (!$p.HasExited) { taskkill /PID $p.Id /T /F }
+            }
+          }
+          Test-DesktopWindow '.\Start_LF_NMR.bat' 'python'
+          cmd /c "Install_Once.bat <nul"
+          if ($LASTEXITCODE -ne 0) { throw 'Repeat setup failed' }
+          Test-DesktopWindow '.\Start_LF_NMR.bat' 'python'
+          Test-DesktopWindow $exe 'LF-NMR'
       - name: Check online entry points
         working-directory: .
         run: python -m py_compile "Download streamlit_app.py" online/streamlit_app.py online/analysis.py
