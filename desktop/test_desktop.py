@@ -1,3 +1,4 @@
+import csv
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -65,6 +66,17 @@ def test_desktop(tmp_path, monkeypatch):
 
     qt.sendEvent(w.threshold, QEvent(QEvent.FocusIn))
     assert "raw grid" in w.helptext.toPlainText()
+    assert "5%" in w.result.text()
+    w.target.setCurrentText("permeability_mD")
+    assert "mD" in w.result.text()
+    w.sdr_m.setValue(3)
+    assert "Adjusted" in w.result.text()
+    w.sdr_n.setValue(1.5)
+    w.sdr_a.setValue(2)
+    w.phi_scale.setValue(0.9)
+    w.target.setCurrentText("USBM")
+    assert "Requires" in w.result.text()
+    w.target.setCurrentText("permeability_mD")
     w.state.setCurrentIndex(1)
     f = tmp_path / "study.csv"
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **kw: (str(f), ""))
@@ -91,13 +103,31 @@ def test_desktop(tmp_path, monkeypatch):
     w.save_session()
     w.clear_regions()
     w.fields["Sample ID"].clear()
+    w.reset_sdr.click()
+    assert not w.adjusted()
+    assert "Adjusted" not in w.result.text()
     w.state.setCurrentIndex(0)
     w.open_session()
     assert w.state.currentIndex() == 1
+    assert w.sdr_a.value() == 2
+    assert w.sdr_m.value() == 3
+    assert w.sdr_n.value() == 1.5
+    assert w.phi_scale.value() == 0.9
+    assert "Adjusted" in w.result.text()
     assert w.fields["Sample ID"].text() == "Core A"
     assert w.regions[0]["model_share_percent"] == pytest.approx(60)
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *a: str(tmp_path))
     w.export_numbers()
+    with (tmp_path / "exploratory_properties.csv").open(encoding="utf-8-sig") as fh:
+        exported = next(csv.DictReader(fh))
+    assert float(exported["SDR_m"]) == 3
+    assert float(exported["SDR_n"]) == 1.5
+    assert float(exported["scenario_SDR_mD"]) != float(exported["baseline_SDR_mD"])
+    old = json.loads(f.read_text(encoding="utf-8"))
+    del old["settings"]["sdr_m"], old["settings"]["sdr_n"]
+    f.write_text(json.dumps(old))
+    w.open_session()
+    assert (w.sdr_a.value(), w.sdr_m.value(), w.sdr_n.value()) == (2, 4, 2)
     assert (
         json.loads((tmp_path / "analysis_metadata.json").read_text())["model_type"]
         == "rank"
@@ -122,4 +152,44 @@ def test_desktop(tmp_path, monkeypatch):
     w.error = errors.append
     w.open_session()
     assert errors and w.fields["Sample ID"].text() == "Core A"
+    w.close()
+
+
+def test_pseudo_view(tmp_path, monkeypatch):
+    from PySide6.QtCore import QEventLoop, QTimer
+
+    from relaxation_view import RelaxationView
+    from test_p2drm import signals
+
+    qt = QApplication.instance() or QApplication([])
+    w = MainWindow()
+    w.signals = signals("B")
+    dialog = RelaxationView(w)
+    dialog.model.setCurrentIndex(1)
+    dialog.show()
+    dialog.go.click()
+    wait = QEventLoop()
+    dialog.worker.finished.connect(wait.quit)
+    guard = QTimer()
+    guard.setSingleShot(True)
+    guard.timeout.connect(dialog.worker.requestInterruption)
+    guard.start(60000)
+    wait.exec()
+    guard.stop()
+    qt.processEvents()
+    assert w.p2_result is not None, dialog.label.text()
+    dialog.canvas.draw()
+    dialog.grab().save(str(tmp_path / "p2.png"))
+    assert "0.32" in dialog.label.text()
+    dialog.close()
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *a: str(tmp_path))
+    w.export_numbers()
+    assert (tmp_path / "P2DRM_trace.csv").exists()
+    path = tmp_path / "test.json"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a: (str(path), ""))
+    w.save_session()
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: (str(path), ""))
+    w.open_session()
+    assert w.p2_options["model"] == "B"
+    assert w.p2_result is None
     w.close()

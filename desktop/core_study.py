@@ -193,3 +193,65 @@ def calibrate(rows, target):
     if not output:
         raise ValueError("Mark at least one independent core as predict")
     return output
+
+
+def quick_values(spectra, scale=1.0, coefficient=4.0, state="Unspecified", *, m=4, n=2):
+    """Use GeoSpec fractions only. Never treat raw signal amplitude as porosity."""
+    if not (0 < scale < np.inf and 0 < coefficient < np.inf):
+        raise ValueError("Scale and coefficient must be positive and finite")
+    if not (0 < m < np.inf and 0 < n < np.inf):
+        raise ValueError("SDR exponents must be positive and finite")
+    out = {
+        "state": state,
+        "source": "GeoSpec 1D incremental fractions",
+        "porosity_scale": scale,
+        "SDR_A": coefficient,
+        "SDR_m": m,
+        "SDR_n": n,
+        "model": "SDR A * (scale * phi_T2)^m * T2lm_ms^n, assumes full water saturation",
+        "baseline_model": "4 * phi_T2^4 * T2lm_ms^2",
+        "T2lm_ms": "",
+        "baseline_SDR_mD": "",
+        "scenario_SDR_mD": "",
+        "status": "Import T2 porosity",
+    }
+    for k in KINDS:
+        out[k + "_reported_pct"] = ""
+        out[k + "_scaled_pct"] = ""
+        if k not in spectra:
+            continue
+        phi = float(np.sum(spectra[k]["incremental"]))
+        if not 0 < phi <= 1:
+            if k == "T2":
+                out["status"] = "Check T2 units. Expected fractions in (0, 1]."
+            continue
+        out[k + "_reported_pct"] = 100 * phi
+        if phi * scale <= 1:
+            out[k + "_scaled_pct"] = 100 * phi * scale
+        if k != "T2":
+            continue
+        lm = float(summary(spectra[k])[0]["geometric_mean_ms"])
+        out["T2lm_ms"] = lm
+        if state == "Dry":
+            out["status"] = "SDR unavailable for dry samples"
+            continue
+        if phi == 1:
+            out["status"] = "Check T2 normalization. Total equals one."
+            continue
+        with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+            baseline = 4 * phi**4 * np.power(lm, 2)
+        if not 0 < baseline < np.inf:
+            out["status"] = "Baseline outside numerical range"
+            continue
+        out["baseline_SDR_mD"] = baseline
+        if phi * scale >= 1:
+            out["status"] = "Adjusted fraction must be below one"
+            continue
+        with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+            estimate = coefficient * np.power(phi * scale, m) * np.power(lm, n)
+        if not 0 < estimate < np.inf:
+            out["status"] = "Adjusted value outside numerical range"
+            continue
+        out["scenario_SDR_mD"] = estimate
+        out["status"] = "Exploratory only. Assumes full water saturation."
+    return out

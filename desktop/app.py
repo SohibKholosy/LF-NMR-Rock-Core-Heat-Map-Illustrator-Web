@@ -36,6 +36,8 @@ from PySide6.QtWidgets import (
 )
 from scipy.ndimage import gaussian_filter, zoom
 
+import p2drm
+import relaxation_view
 from analysis import (
     contour_mass,
     coupling,
@@ -56,6 +58,7 @@ from core_study import (
     calibrate,
     descriptor,
     from_signals,
+    quick_values,
     read_study,
     study_row,
 )
@@ -86,6 +89,8 @@ class MainWindow(QMainWindow):
         self.regions = []
         self.selector = None
         self.map_ax = None
+        self.p2_options = relaxation_view.options({})
+        self.p2_result = None
         self.method = "rank"
         self.fig = Figure(figsize=(9, 7), layout="constrained")
         self.canvas = FigureCanvasQTAgg(self.fig)
@@ -150,6 +155,16 @@ class MainWindow(QMainWindow):
                 self.helptext.setPlainText(HELP[key])
         return super().eventFilter(obj, event)
 
+    def fit_p2(self):
+        try:
+            p2drm.prepare(self.signals)
+        except ValueError as exc:
+            self.error(str(exc))
+            return
+        dialog = relaxation_view.RelaxationView(self)
+        dialog.exec()
+        dialog.deleteLater()
+
     def study_controls(self):
         g = self.group("Core comparison • 1D")
         self.source_mode = QComboBox()
@@ -168,7 +183,37 @@ class MainWindow(QMainWindow):
             g.addWidget(b)
         self.target = QComboBox()
         self.target.addItems(list(TARGETS))
+        g.addWidget(QLabel("Property • GeoSpec distributions"))
         g.addWidget(self.target)
+        self.result = QLabel()
+        self.result.setWordWrap(True)
+        self.result.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.result.setStyleSheet("padding: 6px; border: 1px solid #779ca7;")
+        g.addWidget(self.result)
+        self.phi_scale = QDoubleSpinBox()
+        self.sdr_a = QDoubleSpinBox()
+        self.sdr_m = QDoubleSpinBox()
+        self.sdr_n = QDoubleSpinBox()
+        self.sdr_controls = [
+            (self.phi_scale, "Porosity scale", 1),
+            (self.sdr_a, "SDR coefficient A", 4),
+            (self.sdr_m, "m • porosity exponent", 4),
+            (self.sdr_n, "n • T2 exponent", 2),
+        ]
+        for w, label, default in self.sdr_controls:
+            w.setDecimals(5)
+            w.setRange(0.00001, 100000)
+            w.setSingleStep(0.1)
+            w.setValue(default)
+            g.addWidget(QLabel(label))
+            g.addWidget(w)
+            w.valueChanged.connect(self.refresh_result)
+        self.reset_sdr = QPushButton("Reset SDR and scale")
+        self.reset_sdr.clicked.connect(self.reset_parameters)
+        g.addWidget(self.reset_sdr)
+        self.state.currentIndexChanged.connect(self.refresh_result)
+        self.target.currentIndexChanged.connect(self.refresh_result)
+        self.refresh_result()
         b = QPushButton("Test local calibration")
         b.clicked.connect(self.compare_lab)
         g.addWidget(b)
@@ -177,6 +222,75 @@ class MainWindow(QMainWindow):
         link.setWordWrap(True)
         self.hint(link, REFERENCE)
         g.addWidget(link)
+
+    def quick_row(self):
+        return quick_values(
+            self.spectra,
+            self.phi_scale.value(),
+            self.sdr_a.value(),
+            self.state.currentText(),
+            m=self.sdr_m.value(),
+            n=self.sdr_n.value(),
+        )
+
+    def refresh_result(self, *_):
+        row = self.quick_row()
+        target = self.target.currentText()
+        lines = []
+        if target == "porosity_pct":
+            lines.append("GeoSpec totals • apparent porosity")
+            for k in KINDS:
+                if k not in self.spectra:
+                    continue
+                val = row[k + "_reported_pct"]
+                scaled = row[k + "_scaled_pct"]
+                if val == "":
+                    lines.append(f"{k} • check fraction units")
+                    continue
+                if val == 100:
+                    lines.append(f"{k} • total 1, check normalization")
+                    continue
+                lines.append(f"{k}   {val:.5g}%")
+                if self.phi_scale.value() != 1:
+                    label = f"{scaled:.5g}%" if scaled != "" else "check scale"
+                    lines.append(f"Adjusted {k}   {label}")
+            if not self.spectra:
+                lines.append("Import a T1 or T2 porosity file.")
+            lines.append("Verify instrument calibration and saturation.")
+        elif target == "permeability_mD":
+            lines.append("SDR permeability • estimated")
+            for key, label in [
+                ("T2lm_ms", "T2 log mean"),
+                ("T2_reported_pct", "T2 input"),
+                ("baseline_SDR_mD", "Baseline"),
+                ("scenario_SDR_mD", "Adjusted"),
+            ]:
+                value = row[key]
+                if value == "" or (label == "Adjusted" and not self.adjusted()):
+                    continue
+                unit = {"T2lm_ms": "ms", "T2_reported_pct": "%"}.get(key, "mD")
+                lines.append(f"{label}   {value:.5g} {unit}")
+            lines.append(row["status"])
+        else:
+            method = "XRD" if "XRD" in target else target.replace("_", "–")
+            lines.append(f"Requires {method} measurements or a calibrated study.")
+            if all(k in self.spectra for k in KINDS):
+                ratio = descriptor(self.spectra)["ratio"]
+                lines.append(f"Bulk T1lm/T2lm = {ratio:.4g} (descriptor only)")
+        self.result.setText("\n".join(lines))
+        for w in (self.sdr_a, self.sdr_m, self.sdr_n):
+            w.setEnabled(target == "permeability_mD")
+        self.reset_sdr.setEnabled(self.adjusted())
+        self.phi_scale.setEnabled(target in ("porosity_pct", "permeability_mD"))
+
+    def adjusted(self):
+        return any(w.value() != default for w, _, default in self.sdr_controls)
+
+    def reset_parameters(self):
+        for w, _, default in self.sdr_controls:
+            with QSignalBlocker(w):
+                w.setValue(default)
+        self.refresh_result()
 
     def core_view(self, save=False):
         try:
@@ -379,7 +493,27 @@ class MainWindow(QMainWindow):
             ),
             (
                 self.target,
-                "Select a lab target. Porosity and permeability need routine core data. Mineral fractions need XRD. Wettability needs Amott–Harvey or USBM tests.",
+                "Select a property for immediate GeoSpec totals or exploratory SDR permeability. Raw signal amplitudes have no absolute porosity scale. Mineralogy and wettability require independent references.",
+            ),
+            (
+                self.phi_scale,
+                "Optional multiplier for the imported fractions. Use a factor established from comparable reference cores. Leave at 1 for original totals.",
+            ),
+            (
+                self.sdr_a,
+                "SDR permeability in mD = A × φ^m × T2lm^n. Use a coefficient fitted with porosity as a fraction and T2 in ms. Changing n changes the units of A.",
+            ),
+            (
+                self.sdr_m,
+                "Exponent on scaled T2 porosity. With φ below one, raising m reduces estimated permeability. Baseline m = 4.",
+            ),
+            (
+                self.sdr_n,
+                "Exponent on the T2 log mean in milliseconds. Baseline n = 2. Validate the fitted parameters on independent cores.",
+            ),
+            (
+                self.reset_sdr,
+                "Restore the baseline A = 4, m = 4, n = 2 and porosity scale = 1. Imported data remain unchanged.",
             ),
             (
                 self.levels,
@@ -567,6 +701,11 @@ class MainWindow(QMainWindow):
         "azimuth",
         "outline",
         "cumulative",
+        "phi_scale",
+        "sdr_a",
+        "sdr_m",
+        "sdr_n",
+        "target",
     )
 
     def save_session(self):
@@ -590,6 +729,7 @@ class MainWindow(QMainWindow):
                 )
             data = dict(
                 version=1,
+                p2drm_options=self.p2_options,
                 state=self.state.currentText(),
                 study_source=self.source_mode.currentText(),
                 reference_1D=REFERENCE,
@@ -673,7 +813,13 @@ class MainWindow(QMainWindow):
                 )
             sample = {k: str(d["sample"][k]) for k in self.fields}
             sources = d["sources"]
+            fit_options = relaxation_view.options(d.get("p2drm_options", {}))
             settings = d["settings"]
+            settings.setdefault("target", "porosity_pct")
+            settings.setdefault("phi_scale", 1)
+            settings.setdefault("sdr_a", 4)
+            settings.setdefault("sdr_m", 4)
+            settings.setdefault("sdr_n", 2)
             if not isinstance(sources, dict) or settings["vmin"] >= settings["vmax"]:
                 raise ValueError("Invalid session")
             for name in self.settings:
@@ -698,6 +844,8 @@ class MainWindow(QMainWindow):
                 sources,
                 fits,
             )
+            self.p2_options = fit_options
+            self.p2_result = None
             self.joint, self.method, self.regions = joint, method or "rank", regions
             self.state.setCurrentIndex(
                 max(0, self.state.findText(str(d.get("state", ""))))
@@ -719,6 +867,7 @@ class MainWindow(QMainWindow):
                         else w.setValue
                     )
                     setter(settings[name])
+            self.refresh_result()
             self.region_label.setText(f"{len(regions)} restored regions")
             self.mass.clear()
             self.status.setText("Analysis restored • " + Path(path).name)
@@ -749,6 +898,21 @@ class MainWindow(QMainWindow):
                 lambda checked=False, k=kind: self.import_file(k, "signal")
             )
             self.explain(b, "Files")
+        g = self.group("Pseudo-2D • raw signals")
+        self.p2button = QPushButton("Fit Williamson P2DRM")
+        self.p2button.clicked.connect(self.fit_p2)
+        self.hint(
+            self.p2button,
+            "Import both signed inversion recovery and CPMG signal files. Fit a dominant T1–T2 trace with a separate point component. "
+            + p2drm.CITATION,
+        )
+        g.addWidget(self.p2button)
+        ref = QLabel(
+            f'<a href="{p2drm.DOI}">Williamson et al. (2016)</a> · <a href="{p2drm.CORRECTION}">Correction</a>'
+        )
+        ref.setOpenExternalLinks(True)
+        ref.setWordWrap(True)
+        g.addWidget(ref)
         g = self.group("Illustrative pairing")
         self.pair = QComboBox()
         self.pair.addItems(
@@ -965,11 +1129,13 @@ class MainWindow(QMainWindow):
                 "sha256": sha256(path),
             }
             if typ == "porosity":
+                self.refresh_result()
                 self.joint = None
                 self.clear_regions()
                 self.mass.clear()
                 self.draw_3d()
             else:
+                self.p2_result = None
                 self.fits.pop(kind, None)
             self.map_ax = None
             self.disable_selector()
@@ -1436,6 +1602,18 @@ class MainWindow(QMainWindow):
         if not folder:
             return
         out = Path(folder)
+        if self.p2_result is not None:
+            p2drm.export_fit(
+                out,
+                self.p2_result,
+                {k: v for k, v in self.sources.items() if k.endswith("_signal")},
+            )
+        if self.spectra:
+            preview = self.quick_row()
+            preview["sample_id"] = self.fields["Sample ID"].text()
+            self.write_csv(
+                out / "exploratory_properties.csv", preview.keys(), [preview.values()]
+            )
         if all(k in self.spectra for k in KINDS):
             row = descriptor(self.spectra)
             row.update(

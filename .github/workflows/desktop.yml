@@ -19,7 +19,7 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r requirements-desktop.txt pytest ruff pyinstaller
       - run: ruff check .
-      - run: ruff format --check .
+      - run: ruff format --check --diff .
       - run: python -m pytest -q
       - run: python -m PyInstaller --noconfirm --windowed --onedir --name LF-NMR --collect-all odf app.py
       - name: Verify Windows source launchers and packaged startup
@@ -84,4 +84,4 @@ jobs:
         run: |
           if (!(Test-Path LF-NMR/LF-NMR.exe)) { throw 'Missing Windows executable' }
           Compress-Archive -Path LF-NMR -DestinationPath LF-NMR-Windows-x64.zip
-          gh release create desktop-v0.7-preview.1 LF-NMR-Windows-x64.zip --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --prerelease --title "LF-NMR Desktop v0.7 • Windows x64 preview 1" --notes "Extract the entire ZIP and run LF-NMR.exe. Unsigned evaluation build. Native launch and experimental validation are pending."
+          gh release create desktop-v0.7-preview.4 LF-NMR-Windows-x64.zip --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --prerelease --title "LF-NMR Desktop v0.7 • Windows x64 preview 4" --notes "Extract the entire ZIP and run LF-NMR.exe. Unsigned evaluation build. Includes signal-based Williamson pseudo-2D fits and references. Experimental validation is pending."
