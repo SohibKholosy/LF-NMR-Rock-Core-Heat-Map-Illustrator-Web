@@ -153,3 +153,43 @@ def test_desktop(tmp_path, monkeypatch):
     w.open_session()
     assert errors and w.fields["Sample ID"].text() == "Core A"
     w.close()
+
+
+def test_pseudo_view(tmp_path, monkeypatch):
+    from PySide6.QtCore import QEventLoop, QTimer
+
+    from relaxation_view import RelaxationView
+    from test_p2drm import signals
+
+    qt = QApplication.instance() or QApplication([])
+    w = MainWindow()
+    w.signals = signals("B")
+    dialog = RelaxationView(w)
+    dialog.model.setCurrentIndex(1)
+    dialog.show()
+    dialog.go.click()
+    wait = QEventLoop()
+    dialog.worker.finished.connect(wait.quit)
+    guard = QTimer()
+    guard.setSingleShot(True)
+    guard.timeout.connect(dialog.worker.requestInterruption)
+    guard.start(60000)
+    wait.exec()
+    guard.stop()
+    qt.processEvents()
+    assert w.p2_result is not None, dialog.label.text()
+    dialog.canvas.draw()
+    dialog.grab().save(str(tmp_path / "p2.png"))
+    assert "0.32" in dialog.label.text()
+    dialog.close()
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *a: str(tmp_path))
+    w.export_numbers()
+    assert (tmp_path / "P2DRM_trace.csv").exists()
+    path = tmp_path / "test.json"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a: (str(path), ""))
+    w.save_session()
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: (str(path), ""))
+    w.open_session()
+    assert w.p2_options["model"] == "B"
+    assert w.p2_result is None
+    w.close()

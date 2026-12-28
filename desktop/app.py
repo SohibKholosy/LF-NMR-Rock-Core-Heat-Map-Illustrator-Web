@@ -36,6 +36,8 @@ from PySide6.QtWidgets import (
 )
 from scipy.ndimage import gaussian_filter, zoom
 
+import p2drm
+import relaxation_view
 from analysis import (
     contour_mass,
     coupling,
@@ -87,6 +89,8 @@ class MainWindow(QMainWindow):
         self.regions = []
         self.selector = None
         self.map_ax = None
+        self.p2_options = relaxation_view.options({})
+        self.p2_result = None
         self.method = "rank"
         self.fig = Figure(figsize=(9, 7), layout="constrained")
         self.canvas = FigureCanvasQTAgg(self.fig)
@@ -150,6 +154,16 @@ class MainWindow(QMainWindow):
             elif key:
                 self.helptext.setPlainText(HELP[key])
         return super().eventFilter(obj, event)
+
+    def fit_p2(self):
+        try:
+            p2drm.prepare(self.signals)
+        except ValueError as exc:
+            self.error(str(exc))
+            return
+        dialog = relaxation_view.RelaxationView(self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def study_controls(self):
         g = self.group("Core comparison • 1D")
@@ -715,6 +729,7 @@ class MainWindow(QMainWindow):
                 )
             data = dict(
                 version=1,
+                p2drm_options=self.p2_options,
                 state=self.state.currentText(),
                 study_source=self.source_mode.currentText(),
                 reference_1D=REFERENCE,
@@ -798,6 +813,7 @@ class MainWindow(QMainWindow):
                 )
             sample = {k: str(d["sample"][k]) for k in self.fields}
             sources = d["sources"]
+            fit_options = relaxation_view.options(d.get("p2drm_options", {}))
             settings = d["settings"]
             settings.setdefault("target", "porosity_pct")
             settings.setdefault("phi_scale", 1)
@@ -828,6 +844,8 @@ class MainWindow(QMainWindow):
                 sources,
                 fits,
             )
+            self.p2_options = fit_options
+            self.p2_result = None
             self.joint, self.method, self.regions = joint, method or "rank", regions
             self.state.setCurrentIndex(
                 max(0, self.state.findText(str(d.get("state", ""))))
@@ -880,6 +898,21 @@ class MainWindow(QMainWindow):
                 lambda checked=False, k=kind: self.import_file(k, "signal")
             )
             self.explain(b, "Files")
+        g = self.group("Pseudo-2D • raw signals")
+        self.p2button = QPushButton("Fit Williamson P2DRM")
+        self.p2button.clicked.connect(self.fit_p2)
+        self.hint(
+            self.p2button,
+            "Import both signed inversion recovery and CPMG signal files. Fit a dominant T1–T2 trace with a separate point component. "
+            + p2drm.CITATION,
+        )
+        g.addWidget(self.p2button)
+        ref = QLabel(
+            f'<a href="{p2drm.DOI}">Williamson et al. (2016)</a> · <a href="{p2drm.CORRECTION}">Correction</a>'
+        )
+        ref.setOpenExternalLinks(True)
+        ref.setWordWrap(True)
+        g.addWidget(ref)
         g = self.group("Illustrative pairing")
         self.pair = QComboBox()
         self.pair.addItems(
@@ -1102,6 +1135,7 @@ class MainWindow(QMainWindow):
                 self.mass.clear()
                 self.draw_3d()
             else:
+                self.p2_result = None
                 self.fits.pop(kind, None)
             self.map_ax = None
             self.disable_selector()
@@ -1568,6 +1602,12 @@ class MainWindow(QMainWindow):
         if not folder:
             return
         out = Path(folder)
+        if self.p2_result is not None:
+            p2drm.export_fit(
+                out,
+                self.p2_result,
+                {k: v for k, v in self.sources.items() if k.endswith("_signal")},
+            )
         if self.spectra:
             preview = self.quick_row()
             preview["sample_id"] = self.fields["Sample ID"].text()

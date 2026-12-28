@@ -2,7 +2,7 @@
 
 ## Windows desktop
 
-**[Download LF-NMR for Windows x64 (ZIP)](https://github.com/SohibKholosy/LF-NMR-Rock-Core-Heat-Map-Illustrator-Web/releases/download/desktop-v0.7-preview.3/LF-NMR-Windows-x64.zip)**
+**[Download LF-NMR for Windows x64 (ZIP)](https://github.com/SohibKholosy/LF-NMR-Rock-Core-Heat-Map-Illustrator-Web/releases/download/desktop-v0.7-preview.4/LF-NMR-Windows-x64.zip)**
 
 1. Save the ZIP to your PC and choose **Extract All**.
 2. Open the extracted **LF-NMR** folder and double-click **LF-NMR.exe**.
